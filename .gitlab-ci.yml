@@ -162,4 +162,9 @@ rollback:prod:
   rules:
     - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
   script:
-    - ./deploy/apply_release.sh deploy/release.previous.json
+    - |
+      if [ -z "${PREVIOUS_TAG:-}" ]; then
+        echo "set PREVIOUS_TAG to the tag to roll back to"; exit 1
+      fi
+      curl -fsSL "$CI_PROJECT_URL/-/jobs/artifacts/$PREVIOUS_TAG/raw/deploy/release.json?job=manifest" -o deploy/release.previous.json
+      ./deploy/apply_release.sh deploy/release.previous.json
