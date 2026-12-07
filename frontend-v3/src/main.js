@@ -8,6 +8,7 @@ import router from "./router"
 import { createPinia } from "pinia"
 import { createBootstrap } from "bootstrap-vue-next/plugins/createBootstrap"
 import axios from "axios"
+import { loadRuntimeConfig } from "./runtimeConfig"
 
 // Match the existing frontend: point axios at the Django API.
 // VITE_API_BASE_URL overrides it at build time. Same-origin self-host:
@@ -37,4 +38,4 @@ const app = createApp(App)
 app.use(router)
 app.use(createPinia())
 app.use(createBootstrap())
-app.mount('#app')
+loadRuntimeConfig().finally(() => app.mount('#app'))

@@ -75,27 +75,11 @@ import {
   escapeHtml,
   getRelationColor,
 } from '../mapViz/overlayDeckLayers'
+import { getCartoApiKey } from '../runtimeConfig'
 
 // ── Basemap configuration ─────────────────────────────────────────────────
-// CARTO basemaps now require an API key (free, request at
-// https://carto.com/basemaps/apikey). When VITE_CARTO_API_KEY is set, the
-// dark CARTO basemap is used with the key appended. When unset, we fall
-// back to standard OSM raster tiles (light theme, no key required) so the
-// map always renders.
-const CARTO_API_KEY = import.meta.env.VITE_CARTO_API_KEY || ''
-const USE_CARTO = CARTO_API_KEY.length > 0
-
-const BASEMAP_URL = USE_CARTO
-  ? `https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png?key=${CARTO_API_KEY}`
-  : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
-
-const BASEMAP_OPTIONS = USE_CARTO
-  ? { subdomains: 'abcd', maxZoom: 22, maxNativeZoom: 19 }
-  : { subdomains: 'abc', maxZoom: 22, maxNativeZoom: 19 }
-
-const BASEMAP_ATTRIBUTION = USE_CARTO
-  ? '© <a href="https://www.openstreetmap.org/copyright">OSM</a> · <a href="https://carto.com/">CARTO</a>'
-  : '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+// The basemap is chosen at init time from the runtime config, so the CARTO
+// key can rotate without rebuilding the SPA.
 
 // ── Deck.gl label zoom hierarchy (Phase 1c) ─────────────────────────────
 // Leaflet zoom at which the label layers switch: class labels render below
@@ -385,11 +369,23 @@ export default {
         maxBoundsViscosity: 1.0,
       })
 
-      L.tileLayer(BASEMAP_URL, BASEMAP_OPTIONS).addTo(mapInstance)
+      const cartoApiKey = getCartoApiKey()
+      const useCarto = cartoApiKey.length > 0
+      const basemapUrl = useCarto
+        ? `https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png?key=${cartoApiKey}`
+        : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
+      const basemapOptions = useCarto
+        ? { subdomains: 'abcd', maxZoom: 22, maxNativeZoom: 19 }
+        : { subdomains: 'abc', maxZoom: 22, maxNativeZoom: 19 }
+      const basemapAttribution = useCarto
+        ? '© <a href="https://www.openstreetmap.org/copyright">OSM</a> · <a href="https://carto.com/">CARTO</a>'
+        : '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+
+      L.tileLayer(basemapUrl, basemapOptions).addTo(mapInstance)
 
       L.control
         .attribution({ prefix: false, position: 'bottomright' })
-        .addAttribution(BASEMAP_ATTRIBUTION)
+        .addAttribution(basemapAttribution)
         .addTo(mapInstance)
     },
 
