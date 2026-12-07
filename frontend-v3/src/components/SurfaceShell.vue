@@ -170,7 +170,10 @@ export default {
         this.suggestedPlanetFilePath = s.suggestedPlanetFilePath
         this.snapshotDates = s.snapshotDates
         this.processedCountries = s.processedCountries
-        this.selectedSnapshotDate = s.snapshotDates[0] || s.defaultDate || null
+        // Leave the snapshot unset by default so the backend resolves the
+        // latest snapshot that actually has entity data. The dropdown still
+        // lets the user pin one explicitly.
+        this.selectedSnapshotDate = null
         if (!this.isSystemReady) {
           this.systemError = 'System not initialized. Planet init runs as a Docker startup step (python manage.py init_planet).'
         }
