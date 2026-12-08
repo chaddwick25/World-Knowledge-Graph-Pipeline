@@ -5,12 +5,20 @@
 # COMPOSE_PROFILES=init in env/init.env activates the base worker; the dev
 # edge and the other dev-only base services stay off.
 #
+# The project name is pinned so the init plane never fights the dev plane
+# over the same service slots (both define backend/worker; without this,
+# whichever plane runs `up -d` last recreates the other's containers).
+# The dev stack's network is joined as external so the LLM base URLs
+# (ollama, ollama-research) resolve by service name.
+#
 # The data tree is mounted at /app/data so the PbfFile paths created by the
 # init (which ran with the tree at /app/data) resolve. The cold disk
 # (embeddings + overrides) is mounted at its absolute host path; the MapQA
 # dataset stays a read-only input. Host paths come from env/init.env
 # (INIT_DATA_TREE, COLD_STORAGE_BASE_DIR, MAPQA_DATASET_DIR); the planet
 # path and the polygon dir are container paths under the tree.
+
+name: worldkg-init
 
 services:
   backend:
@@ -57,3 +65,11 @@ services:
     shm_size: "96g"
     depends_on: []
     command: celery -A pipeline.celery_app worker --loglevel=info --pool=prefork --concurrency=4 --max-tasks-per-child=1 -Q celery
+
+networks:
+  default:
+    # The dev stack's network: ollama and ollama-research are reached by
+    # service name. The dev plane pins the project name, so this network
+    # name is stable.
+    name: world-knowledge-graph-pipeline_default
+    external: true
