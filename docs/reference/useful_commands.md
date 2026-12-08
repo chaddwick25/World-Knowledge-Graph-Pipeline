@@ -19,12 +19,12 @@ find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null; find . -name "
 redis-cli FLUSHALL 2>/dev/null; echo "Done - Redis flushed"
 
 # Compose Commands
-docker compose -f 'docker-compose.yml' -f 'compose.override.yml' build
-docker compose -f 'docker-compose.yml' -f 'compose.override.yml' up -d postgres-default postgres-vectors redis
-docker compose -f 'docker-compose.yml' -f 'compose.override.yml' up -d backend worker
+docker compose -f compose.dev.yml --env-file env/dev.env build
+docker compose -f compose.dev.yml --env-file env/dev.env up -d postgres-default postgres-vectors redis
+docker compose -f compose.dev.yml --env-file env/dev.env up -d backend worker
 docker compose logs -f worker
 
-docker compose -f docker-compose.yml -f compose.override.yml run --rm -e NVIDIA_VISIBLE_DEVICES="" --entrypoint="" worker bash -c "source /app/.venv/bin/activate && celery -A pipeline.celery_app worker --loglevel=info --pool=solo --concurrency=1"
+docker compose -f compose.dev.yml --env-file env/dev.env run --rm -e NVIDIA_VISIBLE_DEVICES="" --entrypoint="" worker bash -c "source /app/.venv/bin/activate && celery -A pipeline.celery_app worker --loglevel=info --pool=solo --concurrency=1"
 
 
 # Django Commands
@@ -308,7 +308,7 @@ bash ./scripts/drop_databases_v2.sh
 bash ./scripts/drop_databases_v2.sh --wipe-migrations
 
 # Rebuild from scratch (migrations kept, so no makemigrations needed)
-docker compose -f 'docker-compose.yml' -f 'compose.override.yml' up -d
+docker compose -f compose.dev.yml --env-file env/dev.env up -d
 docker compose exec backend python manage.py migrate
 docker compose exec backend python manage.py migrate --database=vectors
 
@@ -497,19 +497,19 @@ curl -s -X POST http://localhost:8000/api/nca/execute-query/ \
 **********************************************************************************************
 
 # Romanize ALL entities across all countries (idempotent, resumable)
-docker compose -f docker-compose.yml -f compose.override.yml exec backend python manage.py romanize_names
+docker compose -f compose.dev.yml --env-file env/dev.env exec backend python manage.py romanize_names
 
 # Romanize one country (e.g., South Korea - ~4 min at ~4,400 entities/sec)
-docker compose -f docker-compose.yml -f compose.override.yml exec backend python manage.py romanize_names --country-code KR
+docker compose -f compose.dev.yml --env-file env/dev.env exec backend python manage.py romanize_names --country-code KR
 
 # Dry run (see samples without writing to DB)
-docker compose -f docker-compose.yml -f compose.override.yml exec backend python manage.py romanize_names --country-code KR --dry-run
+docker compose -f compose.dev.yml --env-file env/dev.env exec backend python manage.py romanize_names --country-code KR --dry-run
 
 # Test with a small batch first
-docker compose -f docker-compose.yml -f compose.override.yml exec backend python manage.py romanize_names --country-code KR --limit 1000
+docker compose -f compose.dev.yml --env-file env/dev.env exec backend python manage.py romanize_names --country-code KR --limit 1000
 
 # Custom batch size (larger = faster for big countries)
-docker compose -f docker-compose.yml -f compose.override.yml exec backend python manage.py romanize_names --country-code KR --batch-size 10000
+docker compose -f compose.dev.yml --env-file env/dev.env exec backend python manage.py romanize_names --country-code KR --batch-size 10000
 
 # Verify romanized names in the DB
 docker compose exec postgres-vectors psql -U vector_user -d vector_db -c "
@@ -678,21 +678,21 @@ grep -r "from extraction\|import extraction\|from orchestration\|import orchestr
 grep -r "from analysis\|import analysis" backend/ --include="*.py" | grep -v "/migrations/"
 grep -r "TemporalSnapshot\|AssetBundle" backend/ --include="*.py" | grep -v "/migrations/"
 **********************************************************************************************
-## Self-Hosted Deployment - nginx, Funnel, Login Guard
+## Frontend serving (dev) - nginx, login guard
 **********************************************************************************************
 
 # Rebuild the SPA with the same-origin API base (dist is mounted into nginx, no restart needed)
 cd frontend-v3 && VITE_API_BASE_URL=/api npm run build
 
-# nginx service (serves the SPA, proxies /api + /ws to backend:8000)
-docker compose up -d nginx
-docker compose logs -f nginx
+# nginx service (serves the SPA, proxies /api + /ws to backend:8000; dev profile)
+docker compose -f compose.dev.yml --env-file env/dev.env up -d nginx
+docker compose -f compose.dev.yml --env-file env/dev.env logs -f nginx
 
 # .env changes need a RECREATE, not a restart (restart keeps the old env)
-docker compose up -d --force-recreate backend
+docker compose -f compose.dev.yml --env-file env/dev.env up -d --force-recreate backend
 
 # Create a test account from the shell
-docker compose exec backend python manage.py shell -c "
+docker compose -f compose.dev.yml --env-file env/dev.env exec backend python manage.py shell -c "
 from django.contrib.auth.models import User
 u, _ = User.objects.get_or_create(username='testfriend')
 u.set_password('testpass123'); u.save(); print('ok')

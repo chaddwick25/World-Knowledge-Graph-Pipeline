@@ -38,8 +38,33 @@ docker compose down
 The dev plane is `compose.dev.yml` (which includes `compose.base.yml`):
 build from source, bind-mounted code, local Postgres x2 and Redis. A
 gitignored `compose.override.yml` still merges on top for one-off local
-changes. The legacy `docker-compose.yml` + tracked override remain on disk
-as the rollback path until the v4 cutover verifies.
+changes. The legacy `docker-compose.yml` and the retired override remain
+on disk as the rollback path until the v4 cutover verifies.
+
+### Planes
+
+Every plane is `compose.base.yml` plus one plane file and one env file;
+the env file selects the databases, so planes differ only by project name
+and env:
+
+| Plane | Compose | Env file | Project | Runs |
+|---|---|---|---|---|
+| dev | `compose.dev.yml` | `env/dev.env` | `world-knowledge-graph-pipeline` | backend, worker, edge, mcp, ollama x2, local DBs |
+| init/pipeline | `compose.init.yml` | `env/init.env` | `worldkg-init` | backend, worker (v4 tree mounts) |
+| prod app | `compose.prod.yml` | `env/prod.env` | `worldkg-prod` | backend + edge, registry images, no worker |
+| k80 GPU worker | `compose.k80.yml` | k80 `.env` | `worldkg-worker` | k80-worker only (USLP, spectral) |
+| data tier | `compose.db.yml` | `env/db.env` | `worldkg-db` | postgres x2 + redis (k80 host) |
+
+Dev-only base services (worker, nginx, mcp, ollama x2, goose) are
+profile-gated: a plane's env file activates them via `COMPOSE_PROFILES`
+(`dev` or `init`); a plane whose env activates no profile gets only its
+own services. The init plane pins its own project name and joins the dev
+network externally, so planes never recreate each other's containers.
+
+One worker rule: the dev worker and the init worker both consume the
+`celery` queue with different database targets. Run only one at a time;
+start the dev worker only for dev-plane pipeline work with no init-plane
+runs in flight.
 
 The frontend dev server can run locally and proxy `/api` to the Docker
 backend at `http://localhost:8000`:
@@ -142,6 +167,14 @@ The backend container runs `init_planet` automatically on startup when
 - **The worker fails fast** if the schema never appears: it waits
   `MIGRATION_WAIT_SECONDS` (default 300) and then exits 1, rather than
   proceeding into a schema-less database.
+
+Init runs **once** per database generation: `true` is for the one-time
+fresh-DB pass only. After `init_planet` completes, set
+`RUN_INIT_PLANET=false` (and `RUN_MIGRATIONS=false`) in the plane's env
+file: while they are true, every container boot and every
+`docker compose run --rm backend ...` invocation re-runs the whole chain,
+and a failed re-run re-points the profile rows at its own new snapshot
+row.
 
 **Step order matters, and the precondition is the poly files.** On a fresh
 tree, copy the polygons in *before* running init:
@@ -326,9 +359,3 @@ table. The first country pipeline run's Step 1 detects the empty monolith,
 converts it to a partitioned table (`PARTITION BY LIST (snapshot_id)` →
 `LIST (country_code)`), and creates the per-country leaf partition
 automatically; no manual cutover needed.
-
-## Deployment
-
-Deployment is operator-local and deliberately not part of the repo: the
-tracked files carry the build (CI builds images from release tags), the
-operator environment carries the deploy. See the operator runbook.

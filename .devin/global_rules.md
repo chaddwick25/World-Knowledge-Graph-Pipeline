@@ -19,6 +19,10 @@ is organized in five places:
 
 Conventions and troubleshooting: `AGENTS.md`.
 
+Deployment: the public ingress is a Cloudflare tunnel; the app plane moves
+to k3s (in progress). Operator topology detail stays out of the repo:
+host-local deploy notes and env files carry it.
+
 Working rules:
 - Match the style and patterns of the file you are editing.
 - Run the relevant test suites before declaring a task complete.

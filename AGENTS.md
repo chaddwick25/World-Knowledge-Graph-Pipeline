@@ -387,13 +387,13 @@ for BZ before assuming the restore completed.
 
 ```bash
 # System check (Docker)
-docker compose -f docker-compose.yml -f compose.override.yml exec backend python manage.py check
+docker compose -f compose.dev.yml --env-file env/dev.env exec backend python manage.py check
 
 # Migration consistency
-docker compose -f docker-compose.yml -f compose.override.yml exec backend python manage.py makemigrations --check --dry-run
+docker compose -f compose.dev.yml --env-file env/dev.env exec backend python manage.py makemigrations --check --dry-run
 
 # Model import + app label verification (core + osmsnapshot)
-docker compose -f docker-compose.yml -f compose.override.yml exec backend python manage.py shell -c "
+docker compose -f compose.dev.yml --env-file env/dev.env exec backend python manage.py shell -c "
 from core.models import PbfFile, PipelineRun, ProcessingSession, CountryPipelineProfile, OSMWikiDataHierarchy, PartitionRegistry
 from osmsnapshot.models import Snapshot, SnapshotJob, WorldKGClassDrift, WorldKGClassFingerprint, PbfTagDistribution
 from api.models import PbfFile as P2, Snapshot as S2, SnapshotJob as SJ2
@@ -414,10 +414,10 @@ grep -r "from analysis\|import analysis" backend/ --include="*.py" | grep -v "/m
 grep -r "TemporalSnapshot\|AssetBundle" backend/ --include="*.py" | grep -v "/migrations/"
 
 # init_planet command is registered
-docker compose -f docker-compose.yml -f compose.override.yml exec backend python manage.py init_planet --help
+docker compose -f compose.dev.yml --env-file env/dev.env exec backend python manage.py init_planet --help
 
 # Worker starts cleanly with only Steps 1-6 + 5c/5d registered (no planet init tasks)
-docker compose -f docker-compose.yml -f compose.override.yml logs worker --since 30s | grep -E "step_[0-9]" | grep -v "step_1\|step_2\|step_3\|step_4\|step_5\|step_5c\|step_5d\|step_6"
+docker compose -f compose.dev.yml --env-file env/dev.env logs worker --since 30s | grep -E "step_[0-9]" | grep -v "step_1\|step_2\|step_3\|step_4\|step_5\|step_5c\|step_5d\|step_6"
 
 # Syntax check all modified files
 cd backend && python -c "
@@ -429,7 +429,7 @@ print('OK')
 "
 
 # Factor-node table verification (vectors DB)
-docker compose -f docker-compose.yml -f compose.override.yml exec postgres-vectors \
+docker compose -f compose.dev.yml --env-file env/dev.env exec postgres-vectors \
   psql -U vector_user -d vector_db -c "
 SELECT 'spectral' AS tbl, count(*) FROM factor_spectral_node_metric
 UNION ALL SELECT 'drift', count(*) FROM factor_drift_node_metric
@@ -437,7 +437,7 @@ UNION ALL SELECT 'amenity', count(*) FROM factor_amenity_embedding;
 "
 
 # Factor-node + MapQA regression (88 tests)
-docker compose -f docker-compose.yml -f compose.override.yml exec backend python -m pytest \
+docker compose -f compose.dev.yml --env-file env/dev.env exec backend python -m pytest \
   tests/unit/test_mapqa_parser.py \
   tests/integration/test_mapqa_executor.py \
   tests/unit/test_spectral_analysis_service.py \
@@ -448,15 +448,15 @@ docker compose -f docker-compose.yml -f compose.override.yml exec backend python
   -v --reuse-db
 
 # Romanizer unit tests (45 tests, no DB needed)
-docker compose -f docker-compose.yml -f compose.override.yml exec backend python -m pytest \
+docker compose -f compose.dev.yml --env-file env/dev.env exec backend python -m pytest \
   tests/unit/test_romanizers.py -v
 
 # Romanize names (cross-script name matching - run after migrate + init_planet)
-docker compose -f docker-compose.yml -f compose.override.yml exec backend python manage.py romanize_names
-docker compose -f docker-compose.yml -f compose.override.yml exec backend python manage.py romanize_names --country-code KR --dry-run
+docker compose -f compose.dev.yml --env-file env/dev.env exec backend python manage.py romanize_names
+docker compose -f compose.dev.yml --env-file env/dev.env exec backend python manage.py romanize_names --country-code KR --dry-run
 
 # Verify romanized names in the vectors DB
-docker compose -f docker-compose.yml -f compose.override.yml exec postgres-vectors \
+docker compose -f compose.dev.yml --env-file env/dev.env exec postgres-vectors \
   psql -U vector_user -d vector_db -c "
 SELECT country_code, COUNT(*) FILTER (WHERE name_romanized IS NOT NULL) AS romanized,
        COUNT(*) FILTER (WHERE name_romanized IS NULL AND tags ? 'name') AS pending
@@ -464,13 +464,16 @@ FROM semantic_search_osmentity WHERE tags ? 'name'
 GROUP BY country_code ORDER BY romanized DESC LIMIT 10;"
 ```
 
-## Self-hosted deployment (2026-09-13)
+## Frontend serving (2026-09-13)
 
-The frontend is self-hosted, not on Netlify.
+The dev frontend is self-hosted (the dev nginx or the Vite dev server);
+production serves the SPA from the registry-built edge image.
 
-- `docker-compose.yml` has an `nginx` service (eda-nginx, :80) serving
-  `frontend-v3/dist` statically (SPA fallback) and proxying `/api` (REST +
-  SSE, buffering off) and `/ws` (WebSocket upgrade) to `backend:8000`.
+- `compose.base.yml` has an `nginx` service (eda-nginx, :80, dev profile)
+  serving `frontend-v3/dist` statically (SPA fallback) and proxying `/api`
+  (REST + SSE, buffering off) and `/ws` (WebSocket upgrade) to
+  `backend:8000`. The prod plane runs its own `edge` service instead; both
+  bind 127.0.0.1:80, so only one runs at a time.
 - SPA build bakes `VITE_API_BASE_URL=/api` (same-origin; no CORS).
 - Ops: rebuild SPA with `VITE_API_BASE_URL=/api npm run build` in
   `frontend-v3/`; `.env` changes need `docker compose up -d --force-recreate
@@ -739,8 +742,9 @@ and the defect record.
 **USLP runs on the k80 only.** `pipeline/task_routing.py` routes all four USLP
 entry points (`step_4_predict_spatial_links`, `sub_run_subgraph_uslp`,
 `step_4b_finalize_subgraph_uslp`, `igea.tasks.run_uslp_for_subgraph_batch`) to
-`K80_GPU_QUEUE`; the backend and worker services set it to `k80-gpu`
-(docker-compose.yml), and the k80 worker consumes `-Q k80-gpu`. With
+`K80_GPU_QUEUE`; the dispatcher services set it via env (`k80-gpu-v4` for the
+v4 generation), and the k80 worker consumes the same env-driven queue
+(`compose.k80.yml`). With
 `uslp.use_gpu=true` (hyperparams.yaml), a host without CUDA fails the step
 instead of scoring on CPU. Do not reintroduce a CPU fallback: the two paths
 produced different link counts and only the CPU path wrote rejected rows.
