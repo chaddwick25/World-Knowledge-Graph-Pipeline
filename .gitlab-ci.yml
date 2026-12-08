@@ -49,6 +49,10 @@ frontend-build:
 .build-image:
   stage: build
   image: docker:27
+  # Needs the host's Docker socket: pinned to the workstation runner
+  # (shared runners have no socket and fail with "Cannot connect to the
+  # Docker daemon").
+  tags: [image-builder]
   variables:
     DOCKER_HOST: "unix:///var/run/docker.sock"
   before_script:
@@ -83,6 +87,8 @@ build-k80-worker:
 manifest:
   stage: manifest
   image: docker:27
+  # Pulls the built images via the host Docker socket: workstation runner.
+  tags: [image-builder]
   variables:
     DOCKER_HOST: "unix:///var/run/docker.sock"
   # Per-release inputs, set in Settings > CI/CD > Variables for the tag:
