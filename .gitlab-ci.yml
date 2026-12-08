@@ -74,7 +74,7 @@ build-edge:
 
 build-k80-worker:
   extends: .build-image
-  tags: [k80-builder]
+  tags: [image-builder]
   timeout: 2h
   script:
     - docker build -t "$CI_REGISTRY_IMAGE/k80-worker:$IMAGE_TAG" -f backend/Dockerfile.k80-worker backend/
@@ -85,6 +85,14 @@ manifest:
   image: docker:27
   variables:
     DOCKER_HOST: "unix:///var/run/docker.sock"
+  # Per-release inputs, set in Settings > CI/CD > Variables for the tag:
+  #   PLANET_MD5, MIGRATION_DEFAULT, MIGRATION_VECTORS
+  # (SNAPSHOT_ID, PLANET_OSM_FILE_PATH, COUNTRIES have defaults below).
+  # APP_TAG is never a UI variable: the deploy scripts set it from
+  # release.json. When a per-release variable is missing the manifest
+  # carries a <...> placeholder and the deploy fails closed unless
+  # ALLOW_PLACEHOLDERS=1; the published release.json should always carry
+  # the real values.
   needs: [build-backend, build-edge, build-k80-worker]
   rules:
     - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
@@ -97,14 +105,14 @@ manifest:
     - docker pull "$CI_REGISTRY_IMAGE/k80-worker:$IMAGE_TAG"
   script:
     - |
-      if [ -f deploy/release.previous.json ]; then
-        PREV="--previous-manifest deploy/release.previous.json"
+      if [ -f scripts/deploy/release.previous.json ]; then
+        PREV="--previous-manifest scripts/deploy/release.previous.json"
       else
         PREV=""
       fi
       ALLOW=""
       if [ "${ALLOW_PLACEHOLDERS:-0}" = "1" ]; then ALLOW="--allow-placeholders"; fi
-      python3 deploy/generate_release_manifest.py \
+      python3 scripts/deploy/generate_release_manifest.py \
         --tag "$IMAGE_TAG" \
         --registry "$CI_REGISTRY_IMAGE" \
         --git-commit "$CI_COMMIT_SHA" \
@@ -116,7 +124,7 @@ manifest:
         --migration-vectors "${MIGRATION_VECTORS:-<latest vectors migration>}" \
         $PREV $ALLOW
   artifacts:
-    paths: [deploy/release.json]
+    paths: [scripts/deploy/release.json]
     expire_in: 1 year
 
 release:
@@ -133,7 +141,7 @@ release:
         --name "Release $CI_COMMIT_TAG"
         --tag-name "$CI_COMMIT_TAG"
         --description "$CI_COMMIT_TAG_MESSAGE"
-        --assets-link "{\"name\":\"release.json\",\"url\":\"$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/deploy/release.json?job=manifest\"}"
+        --assets-link "{\"name\":\"release.json\",\"url\":\"$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/scripts/deploy/release.json?job=manifest\"}"
 
 deploy:prod:
   stage: deploy
@@ -148,7 +156,7 @@ deploy:prod:
   rules:
     - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
   script:
-    - ./deploy/apply_release.sh deploy/release.json
+    - ./scripts/deploy/apply_release.sh scripts/deploy/release.json
 
 rollback:prod:
   stage: deploy
@@ -166,5 +174,5 @@ rollback:prod:
       if [ -z "${PREVIOUS_TAG:-}" ]; then
         echo "set PREVIOUS_TAG to the tag to roll back to"; exit 1
       fi
-      curl -fsSL "$CI_PROJECT_URL/-/jobs/artifacts/$PREVIOUS_TAG/raw/deploy/release.json?job=manifest" -o deploy/release.previous.json
-      ./deploy/apply_release.sh deploy/release.previous.json
+      curl -fsSL "$CI_PROJECT_URL/-/jobs/artifacts/$PREVIOUS_TAG/raw/scripts/deploy/release.json?job=manifest" -o scripts/deploy/release.previous.json
+      ./scripts/deploy/apply_release.sh scripts/deploy/release.previous.json

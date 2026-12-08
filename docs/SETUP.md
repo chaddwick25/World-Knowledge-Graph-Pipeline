@@ -25,8 +25,8 @@ The project uses Docker Compose to orchestrate all services. This is the
 recommended development and deployment method.
 
 ```bash
-# Build and start all services
-docker compose -f docker-compose.yml -f compose.override.yml up -d
+# Build and start all services (the dev plane: base + dev, env/dev.env)
+docker compose -f compose.dev.yml --env-file env/dev.env up -d
 
 # View logs
 docker compose logs -f backend worker
@@ -34,6 +34,12 @@ docker compose logs -f backend worker
 # Stop services
 docker compose down
 ```
+
+The dev plane is `compose.dev.yml` (which includes `compose.base.yml`):
+build from source, bind-mounted code, local Postgres x2 and Redis. A
+gitignored `compose.override.yml` still merges on top for one-off local
+changes. The legacy `docker-compose.yml` + tracked override remain on disk
+as the rollback path until the v4 cutover verifies.
 
 The frontend dev server can run locally and proxy `/api` to the Docker
 backend at `http://localhost:8000`:
@@ -290,17 +296,17 @@ After dropping and recreating both databases:
 
 ```bash
 # 1. Migrate both databases
-docker compose -f docker-compose.yml -f compose.override.yml exec backend python manage.py migrate
-docker compose -f docker-compose.yml -f compose.override.yml exec backend python manage.py migrate --database=vectors
+docker compose -f compose.dev.yml --env-file env/dev.env exec backend python manage.py migrate
+docker compose -f compose.dev.yml --env-file env/dev.env exec backend python manage.py migrate --database=vectors
 
 # 2. Initialize planet data (hierarchy, profiles, paths, embeddings, ontology, boundaries)
-docker compose -f docker-compose.yml -f compose.override.yml exec backend python manage.py init_planet
+docker compose -f compose.dev.yml --env-file env/dev.env exec backend python manage.py init_planet
 
 # 3. Romanize entity names (cross-script name matching)
-docker compose -f docker-compose.yml -f compose.override.yml exec backend python manage.py romanize_names
+docker compose -f compose.dev.yml --env-file env/dev.env exec backend python manage.py romanize_names
 
 # 4. Amenity → WorldKG class mappings (rule 6.2 lookup table)
-docker compose -f docker-compose.yml -f compose.override.yml exec backend python manage.py compute_amenity_class_mappings
+docker compose -f compose.dev.yml --env-file env/dev.env exec backend python manage.py compute_amenity_class_mappings
 ```
 
 The backend container's entrypoint runs `init_planet` automatically on

@@ -1,0 +1,108 @@
+# Prod app plane: registry images, no worker, no DBs. The app plane points
+# at the data tier over the private overlay (hosts in env/prod.env) and
+# joins the dev stack's network so the LLM base URLs resolve by service
+# name.
+#
+#   docker compose -f compose.prod.yml --env-file env/prod.env up -d
+#
+# No profile is activated by env/prod.env, so the base's dev-only services
+# (worker, nginx, mcp, ollama x2, goose, langfuse) do not start here; only
+# backend (overridden below) and edge run.
+#
+# The data tree (the v4 generation) is mounted at /app/data as a whole; the
+# planet path and the polygon dir are container paths under it. The cold
+# storage disk (embeddings + overrides) is mounted at its absolute host
+# path, same as the init plane. Migrations run on boot (the coordinated
+# migration rule); planet init stays pipeline-plane activity.
+#
+# Required in env/prod.env: APP_TAG, the Django/Postgres/Redis secrets, the
+# data-tier hosts, PROD_DATA_TREE, COLD_STORAGE_BASE_DIR, MAPQA_DATASET_DIR,
+# and PUBLIC_INGRESS_HOSTNAME for the edge.
+
+include:
+  - compose.base.yml
+
+services:
+  backend:
+    image: registry.gitlab.com/cbailey25/world-knowledge-graph-pipeline/backend:${APP_TAG:?set APP_TAG in env/prod.env}
+    container_name: worldkg-prod-backend
+    env_file:
+      - env/prod.env
+    environment:
+      VERSION: ${APP_TAG}
+      DEPLOYMENT_ENV: prod
+      DJANGO_SETTINGS_MODULE: backend.settings
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?DJANGO_SECRET_KEY must be set in env/prod.env}
+      PIPELINE_TRIGGER_KEY: ${PIPELINE_TRIGGER_KEY:?PIPELINE_TRIGGER_KEY must be set in env/prod.env}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-false}
+      POSTGRES_HOST: ${POSTGRES_HOST:?POSTGRES_HOST must be set in env/prod.env}
+      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB must be set in env/prod.env}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER must be set in env/prod.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in env/prod.env}
+      PGVECTOR_HOST: ${PGVECTOR_HOST:?PGVECTOR_HOST must be set in env/prod.env}
+      PGVECTOR_PORT: ${PGVECTOR_PORT:-5433}
+      PGVECTOR_DB: ${PGVECTOR_DB:?PGVECTOR_DB must be set in env/prod.env}
+      PGVECTOR_USER: ${PGVECTOR_USER:?PGVECTOR_USER must be set in env/prod.env}
+      PGVECTOR_PASSWORD: ${PGVECTOR_PASSWORD:?PGVECTOR_PASSWORD must be set in env/prod.env}
+      REDIS_HOST: ${REDIS_HOST:?REDIS_HOST must be set in env/prod.env}
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in env/prod.env}
+      BASE_DATA_DIR: /app/data
+      OSMIUM_EXECUTABLE: /usr/bin/osmium
+      OSMIUM_BINARY_PATH: /usr/bin/osmium
+      COLD_STORAGE_BASE_DIR: ${COLD_STORAGE_BASE_DIR}
+      RUN_MIGRATIONS: "true"
+      RUN_INIT_PLANET: "false"
+      LLM_BASE_URL: http://ollama:11434/v1
+      LLM_MODEL: qwen3:8b
+      RESEARCH_LLM_BASE_URL: ${RESEARCH_LLM_BASE_URL:-http://ollama-research:11435/v1}
+      RESEARCH_LLM_MODEL: ${RESEARCH_LLM_MODEL:-qwen3:8b}
+      RESEARCH_LLM_TIMEOUT: ${RESEARCH_LLM_TIMEOUT:-120}
+      RESEARCH_FOLLOWUP_TOOLS: ${RESEARCH_FOLLOWUP_TOOLS:-1}
+      PLANET_OSM_FILE_PATH: ${PLANET_OSM_FILE_PATH:?PLANET_OSM_FILE_PATH must be set in env/prod.env}
+      EMBEDDINGS_ROOT: ${COLD_STORAGE_BASE_DIR}/embeddings
+      POLYGON_FILES_DIR: /app/data/OSM-PBF-FILES/osm_polygon_files
+      OVERRIDES_JSON_PATH: ${COLD_STORAGE_BASE_DIR}/overrides.json
+      MAPQA_PARSER_DATA_DIR: /app/data/mapqa_parser
+      TZ: America/Toronto
+    # !override drops the base backend's backend_venv mount: a named venv
+    # volume would shadow the image's venv with the previous release's
+    # content (stale venv across releases).
+    volumes: !override
+      - ${PROD_DATA_TREE:?PROD_DATA_TREE must be set in env/prod.env}:/app/data
+      - ${COLD_STORAGE_BASE_DIR}:${COLD_STORAGE_BASE_DIR}:rw
+      - ${MAPQA_DATASET_DIR}:/app/data/OSM-PBF-FILES/MapQA_dataset:ro
+    restart: unless-stopped
+    command: python manage.py runserver 0.0.0.0:8000
+
+  edge:
+    # EDGE_TAG: the SPA/edge image can lag the backend (backend-only
+    # rebuilds are common mid-development); falls back to APP_TAG when
+    # both move together.
+    image: registry.gitlab.com/cbailey25/world-knowledge-graph-pipeline/edge:${EDGE_TAG:-${APP_TAG}}
+    container_name: worldkg-prod-edge
+    ports:
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:8081:8081"
+    environment:
+      PUBLIC_INGRESS_HOSTNAME: ${PUBLIC_INGRESS_HOSTNAME:?set PUBLIC_INGRESS_HOSTNAME in env/prod.env}
+      BACKEND_UPSTREAM_HOST: backend
+      CARTO_API_KEY: ${CARTO_API_KEY:-}
+      # Must match the image's SPA_ROOT build arg (same name, same default).
+      SPA_ROOT: ${SPA_ROOT:-/usr/share/nginx/html}
+    volumes:
+      # Operator-supplied edge config (envsubst-rendered at container
+      # start); the image carries no topology.
+      - ./deploy/edge/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+networks:
+  default:
+    # The dev stack's network: ollama and ollama-research are reached by
+    # service name. The dev plane pins the project name, so this network
+    # name is stable.
+    name: world-knowledge-graph-pipeline_default
+    external: true

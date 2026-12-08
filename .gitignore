@@ -7,8 +7,8 @@ __pycache__
 # Poetry
 .venv/
 
-deploy/
-.gitlab-ci.yml
+# deploy scripts live in scripts/deploy/.
+/deploy/
 # Local-only operational planning (issue artifacts, deploy plans, session
 # notes). Never commit: the contents carry posture detail. Committed
 # workflow artifacts go through the GitLab issue flow instead.
@@ -56,3 +56,11 @@ backend/data/geodata
 backend/backend/data
 worldkg-k80-bundle.tar.gz
 *__pycache__ 
+# Per-plane env files
+env/*.env
+!env/*.env.example
+# Release-scope env files and generated manifests under scripts/deploy
+scripts/deploy/env/*.env
+!scripts/deploy/env/*.env.example
+scripts/deploy/release.json
+scripts/deploy/release.previous.json

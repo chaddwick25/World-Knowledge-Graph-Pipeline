@@ -1,0 +1,59 @@
+# Init and pipeline plane. Use with the base:
+#   docker compose -f compose.base.yml -f compose.init.yml --env-file env/init.env up -d worker
+#   docker compose -f compose.base.yml -f compose.init.yml --env-file env/init.env run --rm backend python manage.py run_pipeline JM --wait
+#
+# COMPOSE_PROFILES=init in env/init.env activates the base worker; the dev
+# edge and the other dev-only base services stay off.
+#
+# The data tree is mounted at /app/data so the PbfFile paths created by the
+# init (which ran with the tree at /app/data) resolve. The cold disk
+# (embeddings + overrides) is mounted at its absolute host path; the MapQA
+# dataset stays a read-only input. Host paths come from env/init.env
+# (INIT_DATA_TREE, COLD_STORAGE_BASE_DIR, MAPQA_DATASET_DIR); the planet
+# path and the polygon dir are container paths under the tree.
+
+services:
+  backend:
+    container_name: worldkg-v4-backend
+    env_file:
+      - env/init.env
+    environment:
+      PLANET_OSM_FILE_PATH: ${PLANET_OSM_FILE_PATH:?PLANET_OSM_FILE_PATH must be set in env/init.env}
+      POLYGON_FILES_DIR: /app/data/OSM-PBF-FILES/osm_polygon_files
+      MAPQA_PARSER_DATA_DIR: /app/data/mapqa_parser
+      EMBEDDINGS_ROOT: ${COLD_STORAGE_BASE_DIR}/embeddings
+      OVERRIDES_JSON_PATH: ${COLD_STORAGE_BASE_DIR}/overrides.json
+      TZ: America/Toronto
+      PGVECTOR_PORT: "5433"
+    volumes:
+      # Bind the working tree so the per-run logs land on the host
+      # (/app/pipeline/logs/pipeline/ inside the container).
+      - ./backend:/app
+      - ${INIT_DATA_TREE:?INIT_DATA_TREE must be set in env/init.env}:/app/data
+      - ${COLD_STORAGE_BASE_DIR}:${COLD_STORAGE_BASE_DIR}:rw
+      - ${MAPQA_DATASET_DIR}:/app/data/OSM-PBF-FILES/MapQA_dataset:ro
+    depends_on: []
+
+  worker:
+    container_name: worldkg-v4-worker
+    env_file:
+      - env/init.env
+    environment:
+      PLANET_OSM_FILE_PATH: ${PLANET_OSM_FILE_PATH:?PLANET_OSM_FILE_PATH must be set in env/init.env}
+      POLYGON_FILES_DIR: /app/data/OSM-PBF-FILES/osm_polygon_files
+      MAPQA_PARSER_DATA_DIR: /app/data/mapqa_parser
+      EMBEDDINGS_ROOT: ${COLD_STORAGE_BASE_DIR}/embeddings
+      OVERRIDES_JSON_PATH: ${COLD_STORAGE_BASE_DIR}/overrides.json
+      TZ: America/Toronto
+      PGVECTOR_PORT: "5433"
+      RUN_INIT_PLANET: "false"
+      RUN_MIGRATIONS: "false"
+    volumes:
+      # Same bind for the worker: pipeline run logs land on the host.
+      - ./backend:/app
+      - ${INIT_DATA_TREE:?INIT_DATA_TREE must be set in env/init.env}:/app/data
+      - ${COLD_STORAGE_BASE_DIR}:${COLD_STORAGE_BASE_DIR}:rw
+      - ${MAPQA_DATASET_DIR}:/app/data/OSM-PBF-FILES/MapQA_dataset:ro
+    shm_size: "96g"
+    depends_on: []
+    command: celery -A pipeline.celery_app worker --loglevel=info --pool=prefork --concurrency=4 --max-tasks-per-child=1 -Q celery

@@ -1,0 +1,133 @@
+# Data tier: postgres-default, postgres-vectors, redis. Runs on the
+# data-tier host; the app and worker planes reach it over the private
+# overlay.
+#
+#   docker compose -f compose.db.yml --env-file env/db.env up -d
+#
+# Do NOT reuse a plane compose with a trimmed env: every ${VAR:?...} is
+# interpolated at parse time for all services, so a partial env fails
+# before anything starts.
+#
+# The ports publish on DATA_TIER_PUBLISH_IP (env/db.env), the private
+# overlay address; never the LAN. Docker writes its own iptables chains and
+# bypasses ufw, so this binding is the enforcement point; the overlay ACL
+# is the second gate.
+
+name: worldkg-db
+
+services:
+  postgres-default:
+    image: worldkg/postgres-default:17
+    container_name: worldkg-pg-default
+    shm_size: 2g
+    command:
+      - postgres
+      - -c
+      - shared_buffers=2GB
+      - -c
+      - maintenance_work_mem=1GB
+      - -c
+      - effective_cache_size=8GB
+      - -c
+      - work_mem=64MB
+      - -c
+      - max_connections=100
+      - -c
+      - synchronous_commit=off
+      - -c
+      - checkpoint_timeout=1h
+      - -c
+      - max_wal_size=8GB
+    env_file:
+      - env/db.env
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in env/db.env}
+    ports:
+      - "${DATA_TIER_PUBLISH_IP:?DATA_TIER_PUBLISH_IP must be set in env/db.env}:5432:5432"
+    volumes:
+      - ${POSTGRES_DEFAULT_DATA_DIR:-/srv/worldkg/pg-default}:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  postgres-vectors:
+    image: worldkg/postgres-vectors:15
+    container_name: worldkg-pg-vectors
+    # /dev/shm must cover one HNSW build's maintenance_work_mem plus DSM
+    # overhead. The build paths cap themselves at 4GB and one parallel
+    # worker, so 16g is generous; 48g (the 128GB host's value) does not
+    # fit in this box.
+    shm_size: 16g
+    command:
+      - postgres
+      - -c
+      - shared_buffers=16GB
+      - -c
+      - maintenance_work_mem=8GB
+      - -c
+      - effective_cache_size=36GB
+      - -c
+      - work_mem=256MB
+      - -c
+      - max_connections=100
+      - -c
+      - synchronous_commit=off
+      - -c
+      - checkpoint_timeout=1h
+      - -c
+      - max_wal_size=16GB
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - effective_io_concurrency=200
+      - -c
+      - max_parallel_maintenance_workers=2
+      - -c
+      - max_parallel_workers=4
+      - -c
+      - max_worker_processes=8
+    env_file:
+      - env/db.env
+    environment:
+      POSTGRES_DB: ${PGVECTOR_DB}
+      POSTGRES_USER: ${PGVECTOR_USER}
+      POSTGRES_PASSWORD: ${PGVECTOR_PASSWORD:?PGVECTOR_PASSWORD must be set in env/db.env}
+    ports:
+      - "${DATA_TIER_PUBLISH_IP:?DATA_TIER_PUBLISH_IP must be set in env/db.env}:5433:5432"
+    volumes:
+      - ${POSTGRES_VECTORS_DATA_DIR:-/srv/worldkg/pg-vectors}:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PGVECTOR_USER} -d ${PGVECTOR_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: worldkg-redis
+    # requirepass fail-closed: a missing password must stop the deploy,
+    # not leave the broker open on the overlay.
+    command:
+      - redis-server
+      - --requirepass
+      - ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in env/db.env}
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - "0"
+    ports:
+      - "${DATA_TIER_PUBLISH_IP:?DATA_TIER_PUBLISH_IP must be set in env/db.env}:6379:6379"
+    volumes:
+      - ${REDIS_DATA_DIR:-/srv/worldkg/redis}:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"${REDIS_PASSWORD}\" ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5

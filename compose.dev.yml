@@ -1,0 +1,195 @@
+# Dev plane: build from source, bind-mounted code, local Postgres x2 and
+# Redis. Replaces docker-compose.yml + the tracked compose.override.yml as
+# the dev plane; a gitignored compose.override.yml still merges on top for
+# one-off local changes.
+#
+#   docker compose -f compose.dev.yml --env-file env/dev.env up -d
+#   docker compose -f compose.dev.yml --env-file env/dev.env run --rm backend python manage.py run_pipeline JM --wait
+#
+# COMPOSE_PROFILES=dev in env/dev.env activates the dev-only base services
+# (worker, nginx, mcp, ollama x2, goose). The project name is pinned to the
+# legacy default so the network, volumes, and containers carry over from the
+# old stack without a migration step.
+
+include:
+  - compose.base.yml
+
+name: world-knowledge-graph-pipeline
+
+services:
+  postgres-default:
+    build:
+      context: .
+      dockerfile: postgres-default.Dockerfile
+    container_name: postgres-default
+    shm_size: 1g
+    command: ["postgres", "-c", "synchronous_commit=off", "-c", "maintenance_work_mem=512MB", "-c", "max_wal_size=4GB", "-c", "checkpoint_timeout=1h", "-c", "shared_buffers=1GB", "-c", "work_mem=64MB", "-c", "effective_cache_size=4GB", "-c", "max_parallel_workers=2", "-c", "max_parallel_maintenance_workers=2"]
+    env_file:
+      - env/dev.env
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in env/dev.env}
+    # Loopback-only: LAN exposure of Postgres with the env password is
+    # unnecessary; other containers reach it via the compose network.
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - ${POSTGRES_DEFAULT_DATA_DIR:?POSTGRES_DEFAULT_DATA_DIR must be set in env/dev.env}:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  postgres-vectors:
+    build:
+      context: .
+      dockerfile: postgres-vectors.Dockerfile
+    container_name: postgres-vectors
+    # /dev/shm must be large enough for maintenance_work_mem (16GB) used by
+    # parallel HNSW index builds + shared_buffers DSM overhead. The former
+    # 1g cap caused "No space left on device" during CREATE INDEX ... USING hnsw.
+    shm_size: 48g
+    command: ["postgres", "-c", "synchronous_commit=off", "-c", "maintenance_work_mem=32GB", "-c", "max_wal_size=32GB", "-c", "checkpoint_timeout=1h", "-c", "shared_buffers=32GB", "-c", "work_mem=256MB", "-c", "effective_cache_size=96GB", "-c", "random_page_cost=1.1", "-c", "effective_io_concurrency=200", "-c", "max_parallel_maintenance_workers=8", "-c", "max_parallel_workers=12", "-c", "max_parallel_workers_per_gather=4", "-c", "max_worker_processes=16", "-c", "max_connections=100"]
+    env_file:
+      - env/dev.env
+    environment:
+      POSTGRES_DB: ${PGVECTOR_DB}
+      POSTGRES_USER: ${PGVECTOR_USER}
+      POSTGRES_PASSWORD: ${PGVECTOR_PASSWORD:?PGVECTOR_PASSWORD must be set in env/dev.env}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - ${POSTGRES_VECTORS_DATA_DIR:?POSTGRES_VECTORS_DATA_DIR must be set in env/dev.env}:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PGVECTOR_USER} -d ${PGVECTOR_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: eda-redis
+    # requirepass: fail closed at compose parse time when REDIS_PASSWORD is
+    # missing. Loopback-only binding; no LAN exposure of the broker/cache.
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD must be set in env/dev.env}"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - ${REDIS_DATA_DIR:?REDIS_DATA_DIR must be set in env/dev.env}:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"${REDIS_PASSWORD}\" ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    env_file:
+      - env/dev.env
+    environment:
+      # No fallback secret: a missing key must fail the deploy, not silently
+      # drop to a public string (session/CSRF forgery).
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?DJANGO_SECRET_KEY must be set in env/dev.env}
+      # Fail-closed like the other secrets: every gated path is key-gated, so
+      # a missing key must fail the deploy, not fall open.
+      PIPELINE_TRIGGER_KEY: ${PIPELINE_TRIGGER_KEY:?PIPELINE_TRIGGER_KEY must be set in env/dev.env}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-false}
+      POSTGRES_HOST: postgres-default
+      PGVECTOR_HOST: postgres-vectors
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in env/dev.env}
+      COLD_STORAGE_BASE_DIR: ${COLD_STORAGE_BASE_DIR}
+      RUN_MIGRATIONS: "true"
+      RUN_INIT_PLANET: "true"
+      # USLP (Step 4) and Step 5c run on the k80, never on this host. The
+      # backend is the dispatcher: the canvas and every --stage run route by
+      # task name to this queue. Set empty to restore single-host behaviour.
+      K80_GPU_QUEUE: ${K80_GPU_QUEUE:-k80-gpu}
+      RESEARCH_LLM_BASE_URL: ${RESEARCH_LLM_BASE_URL:-http://ollama-research:11435/v1}
+      RESEARCH_LLM_MODEL: ${RESEARCH_LLM_MODEL:-qwen3:8b}
+      RESEARCH_LLM_TIMEOUT: ${RESEARCH_LLM_TIMEOUT:-120}
+      RESEARCH_FOLLOWUP_TOOLS: ${RESEARCH_FOLLOWUP_TOOLS:-1}
+      # Dated file, changes per planet build.
+      PLANET_OSM_FILE_PATH: ${PLANET_OSM_FILE_PATH:?PLANET_OSM_FILE_PATH must be set in env/dev.env}
+      EMBEDDINGS_ROOT: ${COLD_STORAGE_BASE_DIR}/embeddings
+      POLYGON_FILES_DIR: /app/data/OSM-PBF-FILES/osm_polygon_files
+      OVERRIDES_JSON_PATH: ${COLD_STORAGE_BASE_DIR}/overrides.json
+      MAPQA_PARSER_DATA_DIR: /app/data/mapqa_parser
+      TZ: America/Toronto
+    # Loopback-only: direct LAN hits on :8000 would bypass nginx and the
+    # Host-header gates.
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./backend:/app
+      - ${OSM_PBF_FILES_ROOT}:/app/data/OSM-PBF-FILES
+      # Nested under the OSM-PBF-FILES mount so the settings.py derivation
+      # (BASE_DATA_DIR/OSM-PBF-FILES/osm_polygon_files) resolves.
+      - ${POLYGON_FILES_DIR}:/app/data/OSM-PBF-FILES/osm_polygon_files
+      # Mount the disk that holds embeddings + overrides (rw so
+      # preprocess_embeddings and US merge can write outputs).
+      - ${COLD_STORAGE_BASE_DIR}:${COLD_STORAGE_BASE_DIR}:rw
+      # MapQA dataset (read-only; training data for the parser).
+      - ${MAPQA_DATASET_DIR}:/app/data/mapqa_parser/raw/MapQA-dataset-main:ro
+      - ./backend/data:/app/data
+    depends_on:
+      postgres-default:
+        condition: service_healthy
+      postgres-vectors:
+        condition: service_healthy
+
+  worker:
+    env_file:
+      - env/dev.env
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?DJANGO_SECRET_KEY must be set in env/dev.env}
+      PIPELINE_TRIGGER_KEY: ${PIPELINE_TRIGGER_KEY:?PIPELINE_TRIGGER_KEY must be set in env/dev.env}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-false}
+      POSTGRES_HOST: postgres-default
+      PGVECTOR_HOST: postgres-vectors
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in env/dev.env}
+      COLD_STORAGE_BASE_DIR: ${COLD_STORAGE_BASE_DIR}
+      K80_GPU_QUEUE: ${K80_GPU_QUEUE:-k80-gpu}
+      RUN_MIGRATIONS: "false"
+      RUN_INIT_PLANET: "false"
+      RESEARCH_LLM_BASE_URL: ${RESEARCH_LLM_BASE_URL:-http://ollama-research:11435/v1}
+      RESEARCH_LLM_MODEL: ${RESEARCH_LLM_MODEL:-qwen3:8b}
+      RESEARCH_LLM_TIMEOUT: ${RESEARCH_LLM_TIMEOUT:-120}
+      RESEARCH_FOLLOWUP_TOOLS: ${RESEARCH_FOLLOWUP_TOOLS:-1}
+      PLANET_OSM_FILE_PATH: ${PLANET_OSM_FILE_PATH:?PLANET_OSM_FILE_PATH must be set in env/dev.env}
+      EMBEDDINGS_ROOT: ${COLD_STORAGE_BASE_DIR}/embeddings
+      POLYGON_FILES_DIR: /app/data/OSM-PBF-FILES/osm_polygon_files
+      OVERRIDES_JSON_PATH: ${COLD_STORAGE_BASE_DIR}/overrides.json
+      MAPQA_PARSER_DATA_DIR: /app/data/mapqa_parser
+      TZ: America/Toronto
+    shm_size: "96g"
+    volumes:
+      - ./backend:/app
+      - ${OSM_PBF_FILES_ROOT}:/app/data/OSM-PBF-FILES
+      - ${POLYGON_FILES_DIR}:/app/data/OSM-PBF-FILES/osm_polygon_files
+      - ${COLD_STORAGE_BASE_DIR}:${COLD_STORAGE_BASE_DIR}:rw
+      - ${MAPQA_DATASET_DIR}:/app/data/mapqa_parser/raw/MapQA-dataset-main:ro
+      - ./backend/data:/app/data
+    depends_on:
+      backend:
+        condition: service_started
+      postgres-default:
+        condition: service_healthy
+      postgres-vectors:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  nginx:
+    ports:
+      - "127.0.0.1:80:80"
+      # Operator surface: host loopback only, reached by a local process.
+      # Never exposed to the LAN or the public ingress.
+      - "127.0.0.1:8081:8081"

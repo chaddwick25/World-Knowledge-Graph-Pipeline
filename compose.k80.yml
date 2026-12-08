@@ -1,0 +1,98 @@
+# k80 GPU worker plane: Steps 4 (USLP) and 5c (graph spectral) only.
+#
+# Tracked copy of the host-local /opt/worldkg-deploy/compose.worker.yml.
+# Shipping this file (and the runtime env) to the data-tier host is a
+# maintainer step; until then the host-local copy is authoritative.
+#
+#   docker compose -f compose.k80.yml up -d
+#
+# Attaches to the data tier's network so Postgres and Redis are reached by
+# service name on the bridge, not by looping out over the private overlay.
+# The dispatcher (on the workstation) must set K80_GPU_QUEUE to the same
+# value the worker consumes here; the workstation worker must NOT consume
+# that queue.
+#
+# This plane does NOT include compose.base.yml: it shares no service
+# definitions with the base, and including it would drag the base's
+# ungated backend service onto this host.
+
+name: worldkg-worker
+
+services:
+  k80-worker:
+    # apply_release.sh pulls the registry image and retags it to
+    # worldkg/k80-worker:$APP_TAG on this host.
+    image: worldkg/k80-worker:${APP_TAG:?set APP_TAG in the runtime env}
+    container_name: worldkg-k80-worker
+    env_file:
+      - ./.env
+    environment:
+      # Reached by service alias on the data-tier network; no host identity
+      # needed.
+      POSTGRES_HOST: postgres-default
+      POSTGRES_PORT: "5432"
+      PGVECTOR_HOST: postgres-vectors
+      PGVECTOR_PORT: "5432"          # in-network port; 5433 is only the host publish
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      # The data tier's env names the OLDEST generation; the worker selects
+      # the pair it runs on.
+      POSTGRES_DB: ${WORKER_POSTGRES_DB:-django_db_v3}
+      PGVECTOR_DB: ${WORKER_PGVECTOR_DB:-vector_db_v3}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      PGVECTOR_USER: ${PGVECTOR_USER}
+      PGVECTOR_PASSWORD: ${PGVECTOR_PASSWORD:?PGVECTOR_PASSWORD must be set}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      # Route key; must match K80_GPU_QUEUE in the dispatcher's env.
+      K80_GPU_QUEUE: ${K80_GPU_QUEUE:-k80-gpu}
+      # FastText lives here (7.24 GB, md5-verified).
+      BASE_DATA_DIR: /app/data
+      DJANGO_SETTINGS_MODULE: backend.settings
+      PYTORCH_CUDA_ALLOC_CONF: max_split_size_mb:128
+      # FP64 solve: ~2.6x cost on Kepler, gives a real 1e-8 residual.
+      # NEVER set this on the workstation (FP64 there is 1:64).
+      SPECTRAL_FP64: "1"
+    volumes:
+      - /mnt/4tb-ironwolf/worldkg-data:/app/data
+    networks:
+      - worldkg-db
+    # This host runs cgroup v1, and nvidia-container-toolkit 1.20.1 does not
+    # apply the device cgroup rules it should: /dev/nvidia0 is injected and
+    # libcuda resolves, but NVML still fails with "Unknown Error" and torch
+    # reports device_count=0. Granting the two device classes explicitly
+    # fixes it without --privileged.
+    #   195 = /dev/nvidia0..N and nvidiactl
+    #   NVIDIA_UVM_MAJOR = /dev/nvidia-uvm (+ nvidia-uvm-tools). The uvm
+    #     major is assigned dynamically per boot; read it with
+    #     `dmesg | grep -i "uvm driver"` after a reboot and set it in
+    #     env/k80.env. A stale major leaves NVML working (device_count
+    #     correct) while CUDA context creation fails with "CUDA unknown
+    #     error", which the USLP GPU gate turns into a hard Step 4 failure.
+    device_cgroup_rules:
+      - "c 195:* rmw"
+      - "c 507:* rmw"
+      - "c ${NVIDIA_UVM_MAJOR:-508}:* rmw"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+    # The image CMD hardcodes -Q k80-gpu; override it so the queue follows
+    # K80_GPU_QUEUE in the env (the dispatcher routes by this name).
+    command: celery -A pipeline.celery_app worker -Q ${K80_GPU_QUEUE:-k80-gpu} --concurrency=1 --pool=prefork --max-tasks-per-child=1 --loglevel=info
+    healthcheck:
+      # Process-level check: the worker only exists while celery is up.
+      test: ["CMD-SHELL", "celery -A pipeline.celery_app inspect ping -d celery@$$HOSTNAME >/dev/null 2>&1 || exit 1"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+      start_period: 60s
+
+networks:
+  worldkg-db:
+    external: true
+    name: worldkg-db_default
