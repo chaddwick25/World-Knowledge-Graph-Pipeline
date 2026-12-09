@@ -359,3 +359,58 @@ table. The first country pipeline run's Step 1 detects the empty monolith,
 converts it to a partitioned table (`PARTITION BY LIST (snapshot_id)` →
 `LIST (country_code)`), and creates the per-country leaf partition
 automatically; no manual cutover needed.
+
+---
+
+## Release and deploy (prod)
+
+The release pipeline is tag-driven. Pushing a `v*` tag runs
+`build-backend`, `build-edge`, `build-k80-worker`, then `manifest`
+(writes `scripts/deploy/release.json`, retained as a 1-year artifact),
+then `release` (release-cli creates the Release object with the manifest
+attached as an asset link). `deploy:prod` and `rollback:prod` are manual
+jobs in the same pipeline.
+
+### CI/CD variables the manifest job reads
+
+Set per release in Settings > CI/CD > Variables: `SNAPSHOT_ID`,
+`PLANET_OSM_FILE_PATH`, `PLANET_MD5`, `MIGRATION_DEFAULT`,
+`MIGRATION_VECTORS`, `COUNTRIES`, and `PUBLIC_INGRESS_HOSTNAME` (mask it;
+leave it unprotected unless `v*` tags are protected refs).
+
+The manifest job fails closed on any missing or `<...>` placeholder
+value with `manifest has empty or placeholder values`. Fill the variable
+and retry the job; `ALLOW_PLACEHOLDERS=1` writes a manifest the deploy
+would reject anyway.
+
+### Deploying
+
+The `deploy:prod` CI job expects a runner whose checkout carries the
+gitignored files `compose.prod.yml` needs (`env/prod.env`, the edge
+config template). The path that works from any checkout is a local apply
+from the operator repo:
+
+```bash
+# dry run first: prints every command without running it
+K80_HOST=<ssh target for the data-tier host> \
+  ./scripts/deploy/apply_release.sh --dry-run scripts/deploy/release.json
+
+# real apply: prod app plane + k80 worker over ssh
+K80_HOST=<ssh target> ./scripts/deploy/apply_release.sh scripts/deploy/release.json
+
+# app plane only
+./scripts/deploy/apply_release.sh --skip-k80 scripts/deploy/release.json
+```
+
+`K80_COMPOSE` defaults to `/opt/worldkg-deploy/compose.worker.yml` on the
+data-tier host. The prod compose file interpolates its secrets from
+`env/prod.env`, so any manual `docker compose -f compose.prod.yml ...`
+command needs `--env-file env/prod.env` (the script passes it for you);
+without it compose fails on `required variable ... must be set in
+env/prod.env`.
+
+Verify with the status endpoint on the public ingress:
+`/api/system/status/` reports `"environment": "prod"`, the deployed
+`version`, and the snapshot. Rollback is `rollback:prod` with
+`PREVIOUS_TAG` set (it re-applies that tag's manifest), or locally by
+applying the previous `release.json` again.

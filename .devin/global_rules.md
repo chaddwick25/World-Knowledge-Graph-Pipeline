@@ -6,7 +6,8 @@ is organized in five places:
 - `README.md`: overview and walkthrough: what the app does, one
   example query. The entry point for anything user-facing.
 - `docs/SETUP.md`: operator setup: Docker Compose, database extensions,
-  migrations, planet init, romanization, workers, fresh-DB reset.
+  migrations, planet init, romanization, workers, fresh-DB reset,
+  release and prod deploy.
 - `docs/` app folders: implementation with file:line refs, organized by
   owning app/service: `core/`, `pipeline/`, `geovectors_encoder/`,
   `semantic_search/`, `igea/`, `worldkg_nca/`, `mcp_agent/`, `platform/`,
@@ -21,7 +22,10 @@ Conventions and troubleshooting: `AGENTS.md`.
 
 Deployment: the public ingress is a Cloudflare tunnel; the app plane moves
 to k3s (in progress). Operator topology detail stays out of the repo:
-host-local deploy notes and env files carry it.
+host-local deploy notes and env files carry it. The tag-driven release
+pipeline and the local apply path live in `scripts/deploy/` +
+`docs/SETUP.md`; `docker compose -f compose.prod.yml` needs
+`--env-file env/prod.env`.
 
 Working rules:
 - Match the style and patterns of the file you are editing.

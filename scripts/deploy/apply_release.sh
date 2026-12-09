@@ -105,10 +105,10 @@ run() {
 echo "== prod app plane =="
 run env APP_TAG="$APP_TAG" EDGE_TAG="$EDGE_TAG" \
   docker compose -f compose.prod.yml -p worldkg-prod \
-  --project-directory . pull
+  --env-file env/prod.env --project-directory . pull
 run env APP_TAG="$APP_TAG" EDGE_TAG="$EDGE_TAG" \
   docker compose -f compose.prod.yml -p worldkg-prod \
-  --project-directory . up -d
+  --env-file env/prod.env --project-directory . up -d
 
 if [[ "$SKIP_K80" == "1" ]]; then
   echo "== k80 skipped =="

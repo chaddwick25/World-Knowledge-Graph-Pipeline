@@ -759,3 +759,26 @@ produced the same split, and the chain advanced on the remote result (Step 3
 ended `10:29:01`, k80 Step 4 ran `10:29:02` to `10:30:04`, Step 5 started
 `10:30:04`). The execution log lines live in the k80's per-run log, not the
 dispatcher's; forwarding them is the remaining item (ISSUE acceptance 2).
+
+## Release and deploy (2026-12-08)
+
+Tag-driven: a `v*` tag runs `build-backend` / `build-edge` /
+`build-k80-worker` -> `manifest` (writes `scripts/deploy/release.json`,
+1-year artifact) -> `release` (Release object + asset link).
+`deploy:prod` and `rollback:prod` are manual jobs in the same pipeline.
+
+- The `manifest` job needs per-release CI/CD variables: `SNAPSHOT_ID`,
+  `PLANET_OSM_FILE_PATH`, `PLANET_MD5`, `MIGRATION_DEFAULT`,
+  `MIGRATION_VECTORS`, `COUNTRIES`, `PUBLIC_INGRESS_HOSTNAME`. It fails
+  closed on placeholders; fill the variable and retry, never ship
+  `ALLOW_PLACEHOLDERS=1` output.
+- The working deploy is a local apply:
+  `K80_HOST=<data-tier ssh target> ./scripts/deploy/apply_release.sh
+  [--dry-run] [--skip-k80] scripts/deploy/release.json`. `deploy:prod`
+  needs a runner with a host checkout (a clean docker-executor checkout
+  lacks the gitignored `env/prod.env` and edge config template).
+- Any manual `docker compose -f compose.prod.yml` command needs
+  `--env-file env/prod.env`; without it compose dies on
+  `required variable ... must be set in env/prod.env`.
+- Verify on the public ingress: `/api/system/status/` reports
+  `environment: prod`, the deployed `version`, and the snapshot id.
