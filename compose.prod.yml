@@ -75,6 +75,13 @@ services:
       - ${MAPQA_DATASET_DIR}:/app/data/OSM-PBF-FILES/MapQA_dataset:ro
     restart: unless-stopped
     command: python manage.py runserver 0.0.0.0:8000
+    networks:
+      default:
+        # Distinct alias on the shared dev network: the dev plane's backend
+        # service has the same name, and Docker round-robins same-name
+        # aliases, which would send some prod traffic to the dev backend.
+        aliases:
+          - prod-backend
 
   edge:
     # EDGE_TAG: the SPA/edge image can lag the backend (backend-only
@@ -87,7 +94,7 @@ services:
       - "127.0.0.1:8081:8081"
     environment:
       PUBLIC_INGRESS_HOSTNAME: ${PUBLIC_INGRESS_HOSTNAME:?set PUBLIC_INGRESS_HOSTNAME in env/prod.env}
-      BACKEND_UPSTREAM_HOST: backend
+      BACKEND_UPSTREAM_HOST: prod-backend
       CARTO_API_KEY: ${CARTO_API_KEY:-}
       # Must match the image's SPA_ROOT build arg (same name, same default).
       SPA_ROOT: ${SPA_ROOT:-/usr/share/nginx/html}
