@@ -2,6 +2,8 @@ import { createRouter, createWebHistory } from 'vue-router'
 import HomeV2 from '../views/HomeV2.vue'
 import GeoSemanticSurface from '../views/GeoSemanticSurface.vue'
 import DoppelgangerSurface from '../views/DoppelgangerSurface.vue'
+import BlogIndex from '../components/BlogIndex.vue'
+import BlogPost from '../components/BlogPost.vue'
 
 // URL-gated surfaces (2026-10-15, ISSUE-46): one public path demos one
 // feature. The country is a route param so a shared link reproduces
@@ -24,6 +26,16 @@ const routes = [
     name: 'doppelganger',
     component: DoppelgangerSurface,
     props: true,
+  },
+  {
+    path: '/blog',
+    name: 'blog',
+    component: BlogIndex,
+  },
+  {
+    path: '/blog/:slug',
+    name: 'blog-post',
+    component: BlogPost,
   },
 ]
 

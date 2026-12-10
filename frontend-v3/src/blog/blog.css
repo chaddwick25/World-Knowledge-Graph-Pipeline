@@ -1,0 +1,117 @@
+/* blog.css — shared styles for the blog index and post views.
+   Palette matches the app: slate-900 bg, slate-800 surfaces,
+   indigo accent. Namespaced under .blog-shell. */
+
+.blog-shell {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 3rem 1.25rem 5rem;
+}
+
+.blog-title {
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #f1f5f9;
+}
+
+.blog-sub {
+  color: #94a3b8;
+  font-size: 0.95rem;
+}
+
+.post-entry {
+  display: block;
+  text-decoration: none;
+  color: inherit;
+  padding: 1.75rem 0;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.post-entry:hover .post-title {
+  color: #c7d2fe;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.post-meta {
+  font-size: 0.78rem;
+  color: #94a3b8;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.post-title {
+  font-size: 1.35rem;
+  font-weight: 650;
+  color: #f1f5f9;
+  transition: color 0.15s ease;
+}
+
+.post-excerpt {
+  color: #cbd5e1;
+  font-size: 0.95rem;
+  line-height: 1.6;
+  margin: 0.5rem 0 0;
+}
+
+.post-footer {
+  font-size: 0.8rem;
+  color: #6b7280;
+  margin-top: 0.6rem;
+}
+
+.post-footer .read {
+  color: #6366f1;
+}
+
+.back {
+  display: inline-block;
+  font-size: 0.85rem;
+  color: #94a3b8;
+  text-decoration: none;
+  margin-bottom: 1.5rem;
+}
+
+.back:hover {
+  color: #c7d2fe;
+}
+
+/* Post page prose */
+.prose {
+  color: #e2e8f0;
+  line-height: 1.7;
+  font-size: 1rem;
+}
+
+.prose h2 {
+  color: #f1f5f9;
+  font-weight: 650;
+  margin: 2rem 0 0.75rem;
+}
+
+.prose img {
+  max-width: 100%;
+  border-radius: 0.5rem;
+  margin: 1.25rem 0;
+  display: block;
+}
+
+.prose code {
+  background: #1e293b;
+  color: #c7d2fe;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.25rem;
+  font-size: 0.9em;
+}
+
+.prose pre {
+  background: #1e293b;
+  padding: 1rem;
+  border-radius: 0.5rem;
+  overflow-x: auto;
+}
+
+.prose pre code {
+  background: none;
+  padding: 0;
+}
