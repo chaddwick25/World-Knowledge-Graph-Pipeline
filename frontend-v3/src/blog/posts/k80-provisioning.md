@@ -141,6 +141,3 @@ micro-calculations. They are jobs whose results are unaffected when a
 throttling cap slows the clocks down. The trick with hardware like this
 is to find the workloads that suit it, the ones that align with what the
 card is actually good at, instead of fighting its thermal limits.
-
-The follow-up post, where this card earns its place against cloud
-pricing, is next.
