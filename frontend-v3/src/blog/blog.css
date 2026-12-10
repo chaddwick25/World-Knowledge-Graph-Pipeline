@@ -4,8 +4,17 @@
 
 .blog-shell {
   max-width: 720px;
+  height: 100%;
+  overflow-y: auto;
   margin: 0 auto;
   padding: 3rem 1.25rem 5rem;
+  /* Invisible scroll: the column scrolls, the scrollbar does not show.
+     Matches the fixed-viewport app shell (App.vue clips its main area). */
+  scrollbar-width: none;
+}
+
+.blog-shell::-webkit-scrollbar {
+  display: none;
 }
 
 .blog-title {
@@ -90,10 +99,13 @@
 }
 
 .prose img {
-  max-width: 100%;
-  border-radius: 0.5rem;
-  margin: 1.25rem 0;
   display: block;
+  max-width: 100%;
+  max-height: 560px;
+  width: auto;
+  height: auto;
+  margin: 1.25rem auto;
+  border-radius: 0.5rem;
 }
 
 .prose code {

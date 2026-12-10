@@ -43,12 +43,29 @@ export default {
           this.setMeta('description', this.post.excerpt)
           this.setMeta('og:title', this.post.title)
           this.setMeta('og:description', this.post.excerpt)
+          this.$nextTick(() => this.linkImages())
         }
       },
     },
   },
   methods: {
     readTime,
+    // Screenshots with small text (terminal output) need the native
+    // resolution to be readable. Wrap every rendered image in a link to
+    // its full-size source so a click opens it unscaled.
+    linkImages() {
+      const container = this.$el && this.$el.querySelector('.prose')
+      if (!container) return
+      for (const img of container.querySelectorAll('img')) {
+        if (img.parentElement.tagName === 'A') continue
+        const a = document.createElement('a')
+        a.href = img.src
+        a.target = '_blank'
+        a.rel = 'noopener'
+        img.before(a)
+        a.appendChild(img)
+      }
+    },
     setMeta(name, content) {
       let el = document.head.querySelector(`meta[name="${name}"]`)
       if (!el) {
@@ -62,4 +79,4 @@ export default {
 }
 </script>
 
-<style src="../blog/blog.css" scoped></style>
+<style src="../blog/blog.css"></style>

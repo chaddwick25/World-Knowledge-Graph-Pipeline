@@ -41,4 +41,4 @@ export default {
 }
 </script>
 
-<style src="../blog/blog.css" scoped></style>
+<style src="../blog/blog.css"></style>
