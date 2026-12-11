@@ -104,8 +104,11 @@ services:
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in env/dev.env}
       COLD_STORAGE_BASE_DIR: ${COLD_STORAGE_BASE_DIR}
-      RUN_MIGRATIONS: "true"
-      RUN_INIT_PLANET: "true"
+      # RUN_MIGRATIONS / RUN_INIT_PLANET come from env/dev.env (init-once:
+      # flip them to false after the one-time fresh-DB pass; the hardcode
+      # here used to override the env file and re-run init on every boot).
+      RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
+      RUN_INIT_PLANET: ${RUN_INIT_PLANET:-true}
       # USLP (Step 4) and Step 5c run on the k80, never on this host. The
       # backend is the dispatcher: the canvas and every --stage run route by
       # task name to this queue. Set empty to restore single-host behaviour.
